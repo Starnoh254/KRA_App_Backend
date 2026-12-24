@@ -25,20 +25,31 @@ public class KraAuthService {
     private String accessToken;
     private Instant expiryTime;
 
-    public String getAccessToken() {
-        if (accessToken == null || Instant.now().isAfter(expiryTime)) {
+    public synchronized String getAccessToken() {
+        if (accessToken != null && Instant.now().isBefore(expiryTime)) {
+            return accessToken;
+        }
 
-            try {
-                generateNewToken();
-            }catch(IOException | JSONException e) {
-                throw new RuntimeException("Failed to generate KRA access token" , e);
+        try {
+            JSONObject response = new JSONObject(requestToken());
+            String token = response.getString("access_token");
+            long lifetime = response.getLong("expires_in");
+            if (token.isBlank() || lifetime <= 0) {
+                throw new IllegalStateException("Invalid KRA token response");
             }
 
+            // Publish the pair only after both fields have been validated.
+            Instant refreshAt = Instant.now().plusSeconds(lifetime - 60);
+            expiryTime = refreshAt;
+            accessToken = token;
+            return token;
+        } catch (IOException | JSONException | java.time.DateTimeException | ArithmeticException e) {
+            // A parsing exception may include the token response.
+            throw new IllegalStateException("Failed to generate KRA access token");
         }
-        return accessToken;
     }
 
-    private void generateNewToken() throws IOException, JSONException {
+    String requestToken() throws IOException, JSONException {
         OkHttpClient client = new OkHttpClient();
 
         String consumerKey = kraConfig.getConsumerKey();
@@ -49,9 +60,6 @@ public class KraAuthService {
             throw new JSONException("Auth credentials not provided");
         }
 
-        System.out.println("Here is the consumer key " + consumerKey);
-        System.out.println("Here is the consumer secret " + consumerSecret);
-
         String credentials = consumerKey + ":" + consumerSecret;
         String encoded = Base64.getEncoder().encodeToString(credentials.getBytes());
 
@@ -61,31 +69,11 @@ public class KraAuthService {
                 .get()
                 .build();
 
-        try (Response response = client.newCall(request).execute()){
-
-            String json = response.body().string();
-
-            System.out.println("Here is the response " + json);
-
-            if (!response.isSuccessful()) {
-                throw new RuntimeException("Failed: " + response.code());
+        try (Response response = client.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) {
+                throw new IOException("KRA token request failed");
             }
-
-            System.out.println(response.code());
-            System.out.println("Token response: " + json);
-
-            JSONObject jsonObject = new JSONObject(json);
-            accessToken = jsonObject.getString("access_token");
-
-            long expiresIn = jsonObject.getLong("expires_in");
-            expiryTime = Instant.now().plusSeconds(expiresIn - 60); // minus 60 for safety
-
-        } catch(Exception e) {
-
-            System.out.println("Something went wrong : " + e.getMessage());
-            e.printStackTrace();
-
+            return response.body().string();
         }
-
     }
 }

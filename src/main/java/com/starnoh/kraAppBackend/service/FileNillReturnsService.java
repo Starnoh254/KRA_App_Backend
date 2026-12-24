@@ -5,12 +5,14 @@ import com.starnoh.kraAppBackend.dto.KraRequest;
 import com.starnoh.kraAppBackend.dto.TaxpayerDetails;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Year;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,15 +29,21 @@ public class FileNillReturnsService {
 
         RestTemplate restTemplate = new RestTemplate();
 
+        String accessToken;
         try {
-            String accessToken = kraAuthService.getAccessToken();
+            accessToken = kraAuthService.getAccessToken();
+        } catch (RuntimeException e) {
+            throw filingFailure();
+        }
+        if (accessToken == null || accessToken.isBlank()) {
+            throw filingFailure();
+        }
 
-            if(accessToken == null || accessToken.isEmpty()){
-                throw new RuntimeException("Access Token is not provided");
-            }
+        return submit(request, accessToken, restTemplate);
+    }
 
-            System.out.println("Here is the access token " + accessToken);
-
+    private String submit(FileReturnsDto request, String accessToken, RestTemplate restTemplate) {
+        try {
             String url = "https://sbx.kra.go.ke/dtd/return/v1/nil";
             HttpHeaders headers = new HttpHeaders();
             headers.setBearerAuth(accessToken);
@@ -94,8 +102,6 @@ public class FileNillReturnsService {
 //
 //            mainBody.put("TAXPAYERDETAILS" , body);
 
-            System.out.println("Request payload: " + requestBody.toString());
-
             HttpEntity<KraRequest> entity =
                     new HttpEntity<>(requestBody, headers);
 
@@ -103,19 +109,17 @@ public class FileNillReturnsService {
                     restTemplate.postForEntity(url, entity, String.class);
 
             if(!response.getStatusCode().is2xxSuccessful()){
-                throw new RuntimeException("KRA request failed: " + response.getStatusCode());
+                throw filingFailure();
             }
 
             return response.getBody();
-
-
+        } catch (RestClientException e) {
+            throw filingFailure();
         }
+    }
 
-        catch (Exception e) {
-            System.out.println("An error occurred");
-            e.printStackTrace();
-            return "Failed to initiate the file returns process : " + e.getMessage();
-        }
-
+    private ResponseStatusException filingFailure() {
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                "KRA filing could not be confirmed.");
     }
 }

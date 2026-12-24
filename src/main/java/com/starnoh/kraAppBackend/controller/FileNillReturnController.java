@@ -22,6 +22,10 @@ public class FileNillReturnController {
     public ResponseEntity<?> fileNillReturns(
             @RequestBody FileReturnsDto request
             ){
+        String pin = request.getTaxPayerPIN();
+        if (pin == null || pin.isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
         return ResponseEntity.ok(
                 fileNillReturnsService.fileReturns(request)
         );
